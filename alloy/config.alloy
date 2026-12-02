@@ -1,0 +1,85 @@
+// ABOUTME: Configuração do Grafana Alloy da Aula 6: um agente só para dois sinais.
+// ABOUTME: Logs: lê o stdout dos containers com logging=alloy e envia ao Loki. Traces: recebe OTLP e envia ao Tempo.
+
+// ---------------------------------------------------------------------------
+// Logs: Docker → Alloy → Loki
+// ---------------------------------------------------------------------------
+
+// só descobre containers com o label logging=alloy
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+
+  filter {
+    name   = "label"
+    values = ["logging=alloy"]
+  }
+}
+
+discovery.relabel "containers" {
+  targets = []
+
+  // nome do container vira o label "container"
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  // o label "service" do compose vira o label "service" do Loki
+  rule {
+    source_labels = ["__meta_docker_container_label_service"]
+    target_label  = "service"
+  }
+}
+
+// lê o stdout/stderr dos containers descobertos
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Traces: app → Alloy (OTLP) → Tempo
+// ---------------------------------------------------------------------------
+
+// porta de entrada: o app manda os spans para cá
+otelcol.receiver.otlp "app" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    traces = [otelcol.processor.batch.default.input]
+  }
+}
+
+// junta spans em lotes antes de enviar: menos requisições de rede
+otelcol.processor.batch "default" {
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+// saída: envia ao Tempo por OTLP/gRPC, sem TLS (rede interna do compose)
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+
+    tls {
+      insecure = true
+    }
+  }
+}

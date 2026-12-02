@@ -1,0 +1,10 @@
+# ABOUTME: Diz ao Grafana para carregar, na subida, os painéis JSON desta pasta.
+# ABOUTME: O painel RED da loja (loja-red.json) chega pronto, sem precisar criar à mão.
+
+apiVersion: 1
+
+providers:
+  - name: pratica-stack-completa
+    type: file
+    options:
+      path: /etc/grafana/provisioning/dashboards

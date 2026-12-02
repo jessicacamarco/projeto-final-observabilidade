@@ -1,0 +1,106 @@
+# ABOUTME: Stack completa da Aula 6: a loja com os três sinais, gerador de tráfego, Alloy, Loki, Tempo, Prometheus e Grafana.
+# ABOUTME: Logs e traces chegam por push (stdout e OTLP, via Alloy); métricas por pull (o Prometheus busca o /metrics).
+
+services:
+  loja:
+    image: mvalgueiroschool/python-flask-otel:1.0.0
+    command: ["opentelemetry-instrument", "python", "app.py"]
+    environment:
+      - OTEL_SERVICE_NAME=loja
+      - OTEL_TRACES_EXPORTER=otlp
+      - OTEL_METRICS_EXPORTER=none
+      - OTEL_LOGS_EXPORTER=none
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+    ports:
+      - "8080:8080"   # as rotas da loja
+      - "8000:8000"   # o /metrics, numa porta só dele
+    volumes:
+      - ./app:/app:ro
+    labels:
+      # o Alloy só coleta logs de containers marcados com logging=alloy
+      logging: "alloy"
+      # vira o label service do Loki; igual ao OTEL_SERVICE_NAME, para o trace achar os logs
+      service: "loja"
+    depends_on:
+      - alloy
+
+  trafego:
+    image: curlimages/curl:8.23.0
+    entrypoint: ["sh", "/gerar-trafego.sh"]
+    environment:
+      - ALVO=http://loja:8080
+      - CLIENTES=3
+    volumes:
+      - ./trafego/gerar-trafego.sh:/gerar-trafego.sh:ro
+    depends_on:
+      - loja
+
+  alloy:
+    image: grafana/alloy:v1.21.1
+    ports:
+      - "12345:12345"
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      - loki
+      - tempo
+
+  loki:
+    image: grafana/loki:3.7.9
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/loki-config.yml
+      - loki-data:/loki
+
+  tempo:
+    image: grafana/tempo:3.1.1
+    ports:
+      - "3200:3200"
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml
+      - tempo-data:/var/tempo
+
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+
+  node-exporter:
+    image: prom/node-exporter:v1.12.1
+
+  grafana:
+    image: grafana/grafana:13.2.4
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_USERS_DEFAULT_LANGUAGE=pt-BR
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./provisioning:/etc/grafana/provisioning
+    depends_on:
+      - loki
+      - tempo
+      - prometheus
+
+volumes:
+  grafana-data:
+  loki-data:
+  tempo-data:
+  prometheus-data:
+

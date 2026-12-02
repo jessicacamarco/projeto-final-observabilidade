@@ -1,0 +1,50 @@
+# ABOUTME: Datasources do Grafana provisionados na subida: Prometheus (métricas), Loki (logs) e Tempo (traces).
+# ABOUTME: Também liga os sinais: do log para o trace (derivedFields) e do trace para os logs (tracesToLogsV2).
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+
+  - name: Loki
+    type: loki
+    uid: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      maxLines: 1000
+      # log → trace: procura o trace_id em cada linha de log e cria um botão que abre o trace no Tempo
+      derivedFields:
+        - name: TraceID
+          matcherRegex: '"trace_id":\s*"(\w+)"'
+          datasourceUid: tempo
+          # $$ é o "$" escapado no provisioning: o Grafana recebe ${__value.raw}, o valor capturado
+          url: '$${__value.raw}'
+          urlDisplayLabel: 'Ver trace'
+
+  - name: Tempo
+    type: tempo
+    uid: tempo
+    access: proxy
+    url: http://tempo:3200
+    jsonData:
+      # trace → logs: no span, o botão de logs busca no Loki as linhas com o mesmo trace_id
+      tracesToLogsV2:
+        datasourceUid: loki
+        # o service.name do span ("loja") vira o filtro {service="loja"} no Loki
+        tags:
+          - key: service.name
+            value: service
+        filterByTraceID: true
+        filterBySpanID: false
+        # a janela de busca começa 1 minuto antes do span e termina 1 minuto depois
+        spanStartTimeShift: '-1m'
+        spanEndTimeShift: '1m'
+      streamingEnabled:
+        search: true
+        metrics: true

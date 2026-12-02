@@ -1,0 +1,25 @@
+# ABOUTME: Configuração do Grafana Tempo (modo monolítico, um processo só) para a stack completa da Aula 6.
+# ABOUTME: Recebe spans do Alloy por OTLP/gRPC na porta 4317, guarda em disco local e responde consultas na 3200.
+
+stream_over_http_enabled: true
+
+server:
+  http_listen_port: 3200
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: "0.0.0.0:4317"
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+usage_report:
+  reporting_enabled: false
